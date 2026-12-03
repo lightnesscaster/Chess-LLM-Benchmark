@@ -100,8 +100,13 @@ def validate_result(result: GameResult, pgn: str) -> None:
             raise ValueError("Natural termination does not match final board")
 
 
-def commit_result(tx, db, result: GameResult, pgn: str, anchors: set, ghosts: set) -> dict:
-    """Transaction body: all reads precede all writes; duplicate IDs never rerate."""
+def commit_result(tx, db, result: GameResult, pgn: str, anchors: set, ghosts: set,
+                  engine_seeds: dict | None = None) -> dict:
+    """Transaction body: all reads precede all writes; duplicate IDs never rerate.
+
+    engine_seeds maps configured non-anchor engines to their starting rating, so
+    an engine's first published game creates its rating as the replay would.
+    """
     validate_result(result, pgn)
     refs = [db.collection(collection).document(key) for collection, key in (
         ("results", result.game_id), ("games", result.game_id),
@@ -118,9 +123,15 @@ def commit_result(tx, db, result: GameResult, pgn: str, anchors: set, ghosts: se
         return {"game_id": result.game_id, "already_published": True}
     if replay.exists:
         raise ValueError("Orphan replay conflict; manual review required")
-    if not white.exists or not black.exists:
-        raise ValueError("Missing production player rating; register/seed players first")
-    players = [PlayerRating.from_dict(doc.to_dict()) for doc in (white, black)]
+    players = []
+    for doc, player_id in ((white, result.white_id), (black, result.black_id)):
+        if doc.exists:
+            players.append(PlayerRating.from_dict(doc.to_dict()))
+        elif player_id in (engine_seeds or {}):
+            seed = engine_seeds[player_id]
+            players.append(PlayerRating(player_id=player_id, rating=seed, unclamped_rating=seed))
+        else:
+            raise ValueError("Missing production player rating; register/seed players first")
     score = {"white": 1.0, "black": 0.0, "draw": 0.5}[result.winner]
     updated = []
     for player, opponent, points in ((players[0], players[1], score), (players[1], players[0], 1 - score)):
@@ -157,9 +168,10 @@ def publish_in_production(payload: dict) -> dict:
     engines = config.get("engines", [])
     anchors = {e["player_id"] for e in engines if e.get("anchor", True)}
     ghosts = {e["player_id"] for e in engines if e.get("ghost")}
+    engine_seeds = {e["player_id"]: e["rating"] for e in engines if not e.get("anchor", True)}
     db = get_firestore_client()
     receipt = firestore.transactional(commit_result)(
-        db.transaction(), db, result, payload["pgn"], anchors, ghosts,
+        db.transaction(), db, result, payload["pgn"], anchors, ghosts, engine_seeds,
     )
     store = RatingStore(use_firestore=True, anchor_ids=anchors, ghost_ids=ghosts)
     stats = StatsCollector()

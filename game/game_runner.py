@@ -442,7 +442,8 @@ class GameRunner:
             "subscription_only", "extra_args", "engine_path", "options", "rating",
             "move_time", "nodes", "depth", "weights_path", "skill_level",
             "lc0_path", "stockfish_path", "opening_book_path", "base_depth",
-            "blunder_threshold_cp", "book_draw_threshold",
+            "blunder_threshold_cp", "book_draw_threshold", "mode", "book_plies",
+            "backend", "backend_options",
         )
         identity = {"class": f"{type(player).__module__}.{type(player).__qualname__}",
                     "player_id": player.player_id}

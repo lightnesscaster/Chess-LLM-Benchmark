@@ -23,6 +23,8 @@ import yaml
 
 from engines.stockfish_engine import StockfishEngine
 from engines.maia_engine import MaiaEngine
+from engines.nnue_engine import NNUEEngine
+from engines.leela_engine import LeelaEngine
 from engines.random_engine import RandomEngine
 from engines.survival_engine import SurvivalEngine
 from engines.uci_engine import UCIEngine
@@ -54,6 +56,15 @@ from position_benchmark.layout import (
     GAME_LIKE_RESULTS_PATH,
     STABILITY_RESULTS_PATH,
 )
+
+# Manual-game engine presets; NNUE presets are the player_ids of their benchmark.yaml entries.
+NNUE_PRESETS = ["stockfish-nnue-pure", "stockfish-nnue-depth1"]
+# Leela presets are likewise the player_ids of their benchmark.yaml entries.
+LEELA_PRESETS = ["leela-791556-policy", "leela-791556-value"]
+ENGINE_PRESETS = [
+    "stockfish", "maia-1100", "maia-1900", "random", "eubos", "survival", *NNUE_PRESETS, *LEELA_PRESETS,
+]
+
 
 def load_benchmark_predictions() -> dict:
     """
@@ -195,6 +206,34 @@ def uci_engine_from_config(engine_cfg: dict, rating: float) -> UCIEngine:
     )
 
 
+def nnue_engine_from_config(engine_cfg: dict, rating: float) -> NNUEEngine:
+    """Build a no-search Stockfish NNUE engine from its benchmark.yaml entry."""
+    return NNUEEngine(
+        player_id=engine_cfg["player_id"],
+        rating=rating,
+        stockfish_path=engine_cfg["path"],
+        mode=engine_cfg.get("mode", "pure"),
+        opening_book_path=engine_cfg.get("opening_book_path"),
+        book_plies=engine_cfg.get("book_plies", 10),
+        seed=engine_cfg.get("seed"),
+    )
+
+
+def leela_engine_from_config(engine_cfg: dict, rating: float) -> LeelaEngine:
+    """Build a no-search Leela engine from its benchmark.yaml entry."""
+    return LeelaEngine(
+        player_id=engine_cfg["player_id"],
+        rating=rating,
+        weights_path=engine_cfg["weights_path"],
+        mode=engine_cfg.get("mode", "policy"),
+        backend=engine_cfg.get("backend"),
+        backend_options=engine_cfg.get("backend_options"),
+        opening_book_path=engine_cfg.get("opening_book_path"),
+        book_plies=engine_cfg.get("book_plies", 10),
+        seed=engine_cfg.get("seed"),
+    )
+
+
 def create_engines(config: dict) -> tuple[dict, set, set]:
     """Create engine players from config.
 
@@ -246,6 +285,14 @@ def create_engines(config: dict) -> tuple[dict, set, set]:
             if "path" not in engine_cfg:
                 raise ValueError(f"UCI engine '{player_id}' missing required 'path' field")
             engines[player_id] = uci_engine_from_config(engine_cfg, rating)
+        elif engine_type == "nnue":
+            if "path" not in engine_cfg:
+                raise ValueError(f"NNUE engine '{player_id}' missing required 'path' field")
+            engines[player_id] = nnue_engine_from_config(engine_cfg, rating)
+        elif engine_type == "leela":
+            if "weights_path" not in engine_cfg:
+                raise ValueError(f"Leela engine '{player_id}' missing required 'weights_path' field")
+            engines[player_id] = leela_engine_from_config(engine_cfg, rating)
         elif engine_type == "survival":
             engines[player_id] = SurvivalEngine(
                 player_id=player_id,
@@ -1243,9 +1290,11 @@ async def run_manual_game(args):
                 print("Error: clocked-engine continuation requires --resume-checkpoint; --moves loses the clock")
                 return 1
 
-    # Get API key based on backend
+    # Get API key based on backend (engine-vs-engine games need none)
     api_backend = getattr(args, "api", "openrouter")
-    if api_backend == "gemini":
+    if args.white_engine and args.black_engine:
+        api_key = None
+    elif api_backend == "gemini":
         api_key = args.api_key or os.environ.get("GEMINI_API_KEY")
         if not api_key:
             print("Error: Gemini API key required. Set GEMINI_API_KEY or use --api-key")
@@ -1301,6 +1350,18 @@ async def run_manual_game(args):
                 if engine["player_id"] == "eubos"
             )
             return uci_engine_from_config(engine_config, engine_config["rating"])
+        elif engine_type in NNUE_PRESETS:
+            engine_config = next(
+                engine for engine in load_config(str(Path(__file__).parent / "config/benchmark.yaml"))["engines"]
+                if engine["player_id"] == engine_type
+            )
+            return nnue_engine_from_config(engine_config, engine_config["rating"])
+        elif engine_type in LEELA_PRESETS:
+            engine_config = next(
+                engine for engine in load_config(str(Path(__file__).parent / "config/benchmark.yaml"))["engines"]
+                if engine["player_id"] == engine_type
+            )
+            return leela_engine_from_config(engine_config, engine_config["rating"])
         elif engine_type == "survival":
             book_path = Path(__file__).parent / "data" / "openings" / "gm2001.bin"
             return SurvivalEngine(
@@ -1843,18 +1904,18 @@ def main():
     )
     manual_parser.add_argument(
         "--engine-type",
-        choices=["stockfish", "maia-1100", "maia-1900", "random", "eubos", "survival"],
+        choices=ENGINE_PRESETS,
         default="stockfish",
         help="Default engine type (used if --white-engine-type or --black-engine-type not specified)",
     )
     manual_parser.add_argument(
         "--white-engine-type",
-        choices=["stockfish", "maia-1100", "maia-1900", "random", "eubos", "survival"],
+        choices=ENGINE_PRESETS,
         help="Engine type for white (overrides --engine-type)",
     )
     manual_parser.add_argument(
         "--black-engine-type",
-        choices=["stockfish", "maia-1100", "maia-1900", "random", "eubos", "survival"],
+        choices=ENGINE_PRESETS,
         help="Engine type for black (overrides --engine-type)",
     )
     manual_parser.add_argument(

@@ -78,6 +78,56 @@ engines:
     anchor: false  # Rating is updated like LLMs, not fixed
     ghost: true    # Opponents don't get rating/RD updates from games against survival-bot
 
+  # Stockfish 19's NNUE with no search: every legal move is played and the
+  # resulting position gets Stockfish's static eval; the best one is played.
+  # Needs Stockfish 19 patched with the `nnuemoves` UCI command
+  # (scripts/build_nnue_stockfish.sh). Rated like an LLM; the first 10 plies come
+  # from the book because the engine anchors are deterministic too.
+  - player_id: "stockfish-nnue-pure"
+    type: nnue
+    mode: pure
+    path: "data/engines_cache/stockfish-19-nnuemoves/stockfish"
+    opening_book_path: "data/openings/gm2001.bin"
+    book_plies: 10
+    rating: 400   # Starting rating, like any non-reasoning model
+    anchor: false
+
+  # The same network with Stockfish's `go depth 1` (root moves + quiescence).
+  - player_id: "stockfish-nnue-depth1"
+    type: nnue
+    mode: depth1
+    path: "data/engines_cache/stockfish-19-nnuemoves/stockfish"
+    opening_book_path: "data/openings/gm2001.bin"
+    book_plies: 10
+    rating: 400
+    anchor: false
+
+  # Leela Chess Zero's network with no search, through lc0's Python bindings
+  # (scripts/install_leela.sh installs them and fetches the net). 791556 is the
+  # network bundled with every lc0 release since v0.29 (288 filters x 15 blocks,
+  # attention policy, WDL value head). Rated like an LLM; the first 10 plies come
+  # from the book because the engine anchors are deterministic too.
+  # policy: the policy head's top move (what lc0 plays at `go nodes 1`).
+  - player_id: "leela-791556-policy"
+    type: leela
+    mode: policy
+    weights_path: "data/engines_cache/leela/791556.pb.gz"
+    opening_book_path: "data/openings/gm2001.bin"
+    book_plies: 10
+    rating: 400   # Starting rating, like any non-reasoning model
+    anchor: false
+
+  # value: every legal move is played and the resulting position is scored by
+  # the value head alone (one ply), with the same rules as stockfish-nnue-pure.
+  - player_id: "leela-791556-value"
+    type: leela
+    mode: value
+    weights_path: "data/engines_cache/leela/791556.pb.gz"
+    opening_book_path: "data/openings/gm2001.bin"
+    book_plies: 10
+    rating: 400
+    anchor: false
+
 # Admin-only subscription models. These never enter benchmark scheduling and
 # are displayed only after the deployed CLI successfully probes model access.
 web_play_models:

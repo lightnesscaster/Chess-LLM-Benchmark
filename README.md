@@ -33,6 +33,18 @@ pip install -r requirements.txt
 
 Using anchor engines requires installing them individually. [Maia](https://maiachess.com) [Eubos](https://github.com/cjbolt/EubosChess)
 
+The `stockfish-nnue-pure` and `stockfish-nnue-depth1` players (Stockfish 19's NNUE with no search, and with `go depth 1`) need a Stockfish 19 build with an added `nnuemoves` command: run `scripts/build_nnue_stockfish.sh`. They are rated like LLMs, not anchors. Engine-vs-engine manual games need no API key:
+
+```bash
+python cli.py manual --white-engine --black-engine --white-engine-type stockfish-nnue-pure --black-engine-type maia-1100 --games 10
+```
+
+The `leela-791556-policy` and `leela-791556-value` players are a Leela Chess Zero network (791556, bundled with lc0) with no search: `policy` plays the policy head's top move (what lc0 plays at one node), `value` plays the move whose resulting position the value head rates best. They need lc0's Python bindings and the network: run `scripts/install_leela.sh`. They are rated like LLMs, not anchors:
+
+```bash
+python cli.py manual --white-engine --black-engine --white-engine-type leela-791556-policy --black-engine-type maia-1900 --games 10
+```
+
 ## Usage
 
 ### Set API Key
@@ -111,7 +123,7 @@ python cli.py manual --white-model deepseek/deepseek-chat --black-engine --reaso
 python cli.py manual --white-model meta-llama/llama-4-maverick --black-engine --no-save
 ```
 
-**Manual command engine presets:** `stockfish`, `maia-1100`, `maia-1900`, `random`, `eubos`
+**Manual command engine presets:** `stockfish`, `maia-1100`, `maia-1900`, `random`, `eubos`, `survival`, `stockfish-nnue-pure`, `stockfish-nnue-depth1`, `leela-791556-policy`, `leela-791556-value`
 
 > Note: `eubos` is a hardcoded preset. For custom UCI engines in benchmarks, use `type: uci` in config.
 

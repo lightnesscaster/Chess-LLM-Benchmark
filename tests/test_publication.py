@@ -138,6 +138,17 @@ def test_unknown_players_fail_without_partial_writes():
     assert db.docs == saved
 
 
+def test_configured_non_anchor_engine_is_seeded_on_first_game():
+    r, pgn = payload()
+    db = Database()
+    del db.docs[("ratings", "white")]
+    publication.commit_result(Transaction(db), db, r, pgn, set(), set(), {"white": 400})
+    white = db.docs[("ratings", "white")]
+    assert white["games_played"] == 1 and white["wins"] == 1
+    assert white["rating"] > 400
+    assert db.docs[("ratings", "black")]["rating"] < 1500
+
+
 def test_render_publication_receipt_prevents_resubmission(monkeypatch, tmp_path):
     r, pgn = payload()
     pgn_path = tmp_path / "game.pgn"
