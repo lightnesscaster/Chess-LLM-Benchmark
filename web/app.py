@@ -31,6 +31,7 @@ from game.stats_collector import StatsCollector
 from web.timeline_chart import build_timeline_data
 from web.cost_chart import get_cost_chart_html
 from web.position_results import build_position_rows, get_position_benchmark_inputs, summarize_errors
+from web.result_cache import ResultCache
 from utils import is_reasoning_model
 from model_metadata import metadata_changed_since
 from rating.benchmark_recalculation import applied_generation as applied_benchmark_generation
@@ -97,10 +98,14 @@ app.config.update(
 # Register custom Jinja filter for reasoning model detection
 app.jinja_env.filters['is_reasoning'] = is_reasoning_model
 
+# Completed games are written directly to Firestore by external schedulers.
+_result_cache = ResultCache() if os.environ.get("RENDER") else None
+
 # Leaderboard cache
 _leaderboard_cache: list = []
 _leaderboard_cache_time: float = 0
 _leaderboard_benchmark_generation: int = 0
+_leaderboard_result_revision = 0
 _leaderboard_cache_min_games: int | None = None
 _leaderboard_lock = threading.Lock()
 _leaderboard_refreshing = False
@@ -109,6 +114,7 @@ _LEADERBOARD_CACHE_TTL = 86400  # 24 hours
 # Games cache
 _games_cache: list = []
 _games_cache_time: float = 0
+_games_result_revision = 0
 _games_lock = threading.Lock()
 _games_refreshing = False
 _GAMES_CACHE_TTL = 86400  # 24 hours
@@ -226,18 +232,21 @@ def get_leaderboard_data(min_games: int = 1, sort_by: str = "rating") -> list:
     """Get leaderboard data from rating store with thread-safe caching."""
     global _leaderboard_cache, _leaderboard_cache_time
     global _leaderboard_cache_min_games, _leaderboard_refreshing
-    global _leaderboard_benchmark_generation
+    global _leaderboard_benchmark_generation, _leaderboard_result_revision
 
     # Fetch expired metadata before taking the page lock so slow upstream reads
     # do not block other threads from serving their cached leaderboard.
     metadata_changed = metadata_changed_since(_leaderboard_cache_time)
     benchmark_generation = applied_benchmark_generation()
+    snapshot = _result_cache.read(_should_invalidate_cache) if _result_cache else None
+    revision = snapshot.revision if snapshot else 0
 
     # Check cache under lock
     with _leaderboard_lock:
         cache_age = time.time() - _leaderboard_cache_time
         cache_valid = _leaderboard_cache and cache_age < _LEADERBOARD_CACHE_TTL
         cache_matches = _leaderboard_cache_min_games == min_games
+        cache_valid = cache_valid and revision == _leaderboard_result_revision
         benchmark_changed = benchmark_generation != _leaderboard_benchmark_generation
         if benchmark_changed:
             invalidate_rating_cache()
@@ -266,9 +275,8 @@ def get_leaderboard_data(min_games: int = 1, sort_by: str = "rating") -> list:
             if not rating_store.has_player(anchor_id):
                 rating_store.set_anchor(anchor_id, rating, auto_save=False)
 
-        pgn_logger = PGNLogger()
         stats_collector = StatsCollector()
-        results = pgn_logger.load_all_results()
+        results = list(snapshot.games) if snapshot else PGNLogger().load_all_results()
         with CONFIG_PATH.open() as config_file:
             engines = yaml.safe_load(config_file)["engines"]
         fit_leaderboard(rating_store, results, engines)
@@ -290,6 +298,7 @@ def get_leaderboard_data(min_games: int = 1, sort_by: str = "rating") -> list:
                 _leaderboard_cache = result
                 _leaderboard_cache_time = time.time()
                 _leaderboard_benchmark_generation = benchmark_generation
+                _leaderboard_result_revision = revision
                 _leaderboard_cache_min_games = min_games
             _leaderboard_refreshing = False
 
@@ -307,12 +316,15 @@ def get_leaderboard_data(min_games: int = 1, sort_by: str = "rating") -> list:
 
 def get_all_games() -> list:
     """Get all games with metadata, with thread-safe caching."""
-    global _games_cache, _games_cache_time, _games_refreshing
+    global _games_cache, _games_cache_time, _games_refreshing, _games_result_revision
+
+    snapshot = _result_cache.read(_should_invalidate_cache) if _result_cache else None
+    revision = snapshot.revision if snapshot else 0
 
     # Check cache under lock
     with _games_lock:
         cache_age = time.time() - _games_cache_time
-        cache_valid = _games_cache and cache_age < _GAMES_CACHE_TTL
+        cache_valid = _games_cache and cache_age < _GAMES_CACHE_TTL and revision == _games_result_revision
         should_invalidate = _should_invalidate_cache(_games_cache_time)
 
         if cache_valid and not should_invalidate:
@@ -329,8 +341,7 @@ def get_all_games() -> list:
 
     # Fetch data outside lock to avoid blocking other threads
     try:
-        pgn_logger = PGNLogger()
-        results = pgn_logger.load_all_results()
+        results = list(snapshot.games) if snapshot else PGNLogger().load_all_results()
 
         # Sort by date descending (most recent first)
         results.sort(key=lambda r: r.created_at or "", reverse=True)
@@ -354,6 +365,7 @@ def get_all_games() -> list:
         with _games_lock:
             _games_cache = games
             _games_cache_time = time.time()
+            _games_result_revision = revision
             _games_refreshing = False
 
         return games
